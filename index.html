@@ -147,7 +147,11 @@ function buildBill() {
   });
   if (!items.length || !val('code') || !val('date')) throw new Error('Enter customer code, date and items.');
 
+  
+
   const extra = Number(val('extra')) || 0;
+
+  
   const total = items.reduce((sum, i) => sum + i.amount, 0) + extra;
   const litres = items.reduce((sum, i) => sum + i.qty, 0);
   const date = new Date(val('date') + 'T00:00:00');
@@ -210,6 +214,7 @@ $('make').onclick = async () => {
     say('Check the bill, then share it.');
   } catch (e) { say(e.message); }
 };
+  
 
 $('share').onclick = async () => {
   if (!navigator.canShare || !navigator.canShare({ files: [file] })) {
@@ -221,3 +226,5 @@ $('share').onclick = async () => {
 </script>
 </body>
 </html>
+
+
