@@ -3,29 +3,50 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Read month</title>
+<title>Month amounts</title>
 <style>
   body { max-width: 600px; margin: 0 auto; padding: 14px; font-family: Arial, sans-serif; }
   input, select, button { box-sizing: border-box; width: 100%; font-size: 16px; padding: 10px; margin-top: 10px; }
-  table { width: 100%; border-collapse: collapse; margin-top: 14px; }
-  th, td { border: 1px solid #999; padding: 6px; text-align: right; }
+  summary { font-size: 18px; font-weight: bold; margin-top: 14px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 14px; }
+  th, td { border: 1px solid #999; padding: 5px; text-align: right; }
+  td button { width: auto; margin: 0 2px; padding: 4px 8px; font-size: 13px; }
+  .scroll { overflow-x: auto; }
   #warnings { color: #b51f1f; white-space: pre-line; }
 </style>
 </head>
 <body>
-  <input id="pin" type="password" inputmode="numeric" placeholder="PIN">
+  <input id="pin" type="password" placeholder="PIN">
   <button id="open">Open</button>
+
+  <details>
+    <summary>Items and rates</summary>
+    <input id="code" maxlength="1" placeholder="Code used in sheet (G or A)">
+    <input id="name" placeholder="Item name, e.g. Gokul (Half)">
+    <input id="unit" value="LTR" placeholder="Unit">
+    <input id="price" type="number" step="0.01" placeholder="Price">
+    <label>Effective from <input id="from" type="date"></label>
+    <button id="saveItem">Add item / rate</button>
+    <div class="scroll" id="items"></div>
+  </details>
+
   <select id="tab"></select>
-  <button id="read">Read month</button>
+  <button id="read">Calculate month</button>
   <p id="status"></p>
-  <div id="result"></div>
+  <div class="scroll" id="result"></div>
   <p id="warnings"></p>
 
 <script>
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbySbFi2wpGmGK8ZaRA_ZUB2TUTTU3p-wlRj6B3L_FRrPD8sTWBHI_JUp_LG0JoY7OGcuA/exec';
-const MILK = { G: 'Gokul', A: 'Amul', M: 'M' };
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const $ = id => document.getElementById(id);
 const say = text => $('status').textContent = text;
+const esc = t => String(t).replace(/[&<>"]/g,
+  c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+let items = [];
+let editing = -1;
+let opened = false;
 
 async function api(action, data) {
   const res = await fetch(SCRIPT_URL, {
@@ -37,17 +58,80 @@ async function api(action, data) {
   return out;
 }
 
+function showItems() {
+  $('items').innerHTML = '<table><tr><th>Code</th><th>Item</th><th>Price</th><th>From</th><th></th></tr>' +
+    items.map((i, n) => `<tr><td>${esc(i.code)}</td><td>${esc(i.name)}</td><td>${i.price}/${esc(i.unit)}</td>
+      <td>${esc(i.from)}</td><td><button data-edit="${n}">Edit</button><button data-del="${n}">Delete</button></td></tr>`).join('') +
+    '</table>';
+}
+
+async function saveItems(list) {
+  say('Saving…');
+  await api('saveItems', { items: list });
+  items = list;
+  editing = -1;
+  $('saveItem').textContent = 'Add item / rate';
+  $('result').innerHTML = '';
+  showItems();
+  say('Saved.');
+}
+
+$('saveItem').onclick = async () => {
+  if (!opened) return say('Open with your PIN first.');
+  const item = {
+    code: $('code').value.trim().toUpperCase(),
+    name: $('name').value.trim(),
+    unit: $('unit').value.trim(),
+    price: Number($('price').value),
+    from: $('from').value
+  };
+  if (!/^[A-Z]$/.test(item.code) || !item.name || !item.unit || !(item.price > 0) || !item.from) {
+    return say('Fill all item fields. Code must be one letter.');
+  }
+  if (items.some((i, n) => n !== editing && i.code === item.code && i.from === item.from)) {
+    return say('This item already has a rate from that date. Edit it instead.');
+  }
+  const list = [...items];
+  if (editing >= 0) list[editing] = item; else list.push(item);
+  list.sort((a, b) => a.code.localeCompare(b.code) || a.from.localeCompare(b.from));
+  try { await saveItems(list); } catch (e) { say(e.message); }
+};
+
+$('items').onclick = async event => {
+  const { edit, del } = event.target.dataset;
+  if (edit !== undefined) {
+    editing = Number(edit);
+    ['code', 'name', 'unit', 'price', 'from'].forEach(k => $(k).value = items[editing][k]);
+    $('saveItem').textContent = 'Update';
+  }
+  if (del !== undefined && confirm('Delete this rate?')) {
+    try { await saveItems(items.filter((_, n) => n !== Number(del))); } catch (e) { say(e.message); }
+  }
+};
+
 // "0.5" uses the row's product; "1A 0.5G" names each milk
-function parseCell(text, initial) {
+function parseCell(text, initial, codes) {
   const value = text.toUpperCase().trim();
   if (!value) return [];
-  if (!isNaN(value)) return MILK[initial] ? [[initial, Number(value)]] : null;
-  const pattern = /(\d*\.?\d+)\s*([GAM])/g;
+  if (!isNaN(value)) return codes.includes(initial) ? [[initial, Number(value)]] : null;
+  const pattern = new RegExp(`(\\d*\\.?\\d+)\\s*([${codes.join('')}])`, 'g');
   if (value.replace(pattern, '').trim()) return null;
   return [...value.matchAll(pattern)].map(m => [m[2], Number(m[1])]);
 }
 
-function readMonth(rows) {
+// The rate that applies on a date is the latest one starting on or before it
+function rateOn(code, date) {
+  const found = items.filter(i => i.code === code && i.from <= date)
+    .sort((a, b) => a.from.localeCompare(b.from));
+  return found.length ? found[found.length - 1].price : null;
+}
+
+function calculate(rows, tabName) {
+  const match = tabName.match(/^\s*([a-z]{3})[a-z]*[\s\-_]*(\d{4})\s*$/i);
+  const month = match ? MONTHS.indexOf(match[1].toLowerCase()) + 1 : 0;
+  if (!month) throw new Error('Name the tab like Nov2026.');
+  const prefix = `${match[2]}-${String(month).padStart(2, '0')}-`;
+
   const top = rows.findIndex(r => r.some(c => c.trim() === 'Total Items'));
   if (top < 0) throw new Error('No "Total Items" heading in this tab.');
   const head = rows[top].map(c => c.trim());
@@ -56,59 +140,66 @@ function readMonth(rows) {
   const pendingCol = head.indexOf('Pending');
   if (initialCol < 1) throw new Error('No "Initials" heading in this tab.');
 
+  const codes = [...new Set(items.map(i => i.code))];
   const customers = {}, warnings = [];
-  rows.slice(top + 1).forEach((row, i) => {
+
+  rows.slice(top + 1).forEach((row, r) => {
     const code = row[initialCol - 1].trim().toUpperCase();
     if (!code) return;
     const initial = row[initialCol].trim().toUpperCase();
-    const c = customers[code] || (customers[code] = { days: {}, pending: 0 });
+    const c = customers[code] || (customers[code] = { litres: {}, amount: 0, pending: 0 });
     c.pending += Number((row[pendingCol] || '').replace(/[₹,\s]/g, '')) || 0;
 
     for (let col = initialCol + 1; col < totalCol; col++) {
       const day = parseInt(head[col], 10);
-      const entries = parseCell(row[col], initial);
-      if (entries === null) {
-        warnings.push(`${code}, row ${top + i + 2}, day ${day}: "${row[col]}"`);
-        continue;
-      }
-      entries.forEach(([milk, litres]) => {
-        c.days[day] = c.days[day] || {};
-        c.days[day][milk] = (c.days[day][milk] || 0) + litres;
+      const entries = parseCell(row[col], initial, codes);
+      const where = `${code}, row ${top + r + 2}, day ${day}`;
+      if (entries === null) { warnings.push(`${where}: check "${row[col]}"`); continue; }
+      entries.forEach(([milk, qty]) => {
+        const rate = rateOn(milk, prefix + String(day).padStart(2, '0'));
+        if (rate === null) return warnings.push(`${where}: no rate for ${milk} on this date`);
+        c.litres[milk] = (c.litres[milk] || 0) + qty;
+        c.amount += qty * rate;
       });
     }
   });
-  return { customers, warnings };
+  return { codes, customers, warnings };
 }
 
-function show({ customers, warnings }) {
-  const esc = t => String(t).replace(/</g, '&lt;');
-  let body = '';
+function show({ codes, customers, warnings }) {
+  let body = '', grand = 0;
   Object.entries(customers).forEach(([code, c]) => {
-    const sum = milk => Object.values(c.days).reduce((s, d) => s + (d[milk] || 0), 0);
-    const g = sum('G'), a = sum('A'), m = sum('M');
-    if (g || a || m || c.pending) {
-      body += `<tr><td>${esc(code)}</td><td>${g}</td><td>${a}</td><td>${m}</td><td>${c.pending}</td></tr>`;
-    }
+    const total = c.amount + c.pending;
+    if (!total) return;
+    grand += total;
+    body += `<tr><td>${esc(code)}</td>${codes.map(k => `<td>${c.litres[k] || 0}</td>`).join('')}
+      <td>${c.amount}</td><td>${c.pending}</td><td><b>${total}</b></td></tr>`;
   });
-  $('result').innerHTML = '<table><tr><th>Customer</th><th>Gokul L</th><th>Amul L</th><th>M L</th><th>Pending ₹</th></tr>' + body + '</table>';
-  $('warnings').textContent = warnings.length ? 'Please check these cells:\n' + warnings.join('\n') : '';
+  $('result').innerHTML = `<table><tr><th>Customer</th>${codes.map(k => `<th>${k} L</th>`).join('')}
+    <th>Amount ₹</th><th>Pending ₹</th><th>Total ₹</th></tr>${body}</table><p><b>All bills: ₹ ${grand.toLocaleString('en-IN')}</b></p>`;
+  $('warnings').textContent = warnings.length ? 'Please check:\n' + warnings.join('\n') : '';
 }
 
 $('open').onclick = async () => {
   say('Loading…');
   try {
-    const { tabs } = await api('tabs');
-    $('tab').replaceChildren(...tabs.map(name => new Option(name, name)));
+    const out = await api('tabs');
+    opened = true;
+    items = out.items;
+    showItems();
+    $('tab').replaceChildren(...out.tabs.map(name => new Option(name, name)));
     say('Select the month.');
   } catch (e) { say(e.message); }
 };
 
 $('read').onclick = async () => {
-  say('Reading…');
+  if (!items.length) return say('Open with your PIN and add your items first.');
+  say('Calculating…');
   $('result').innerHTML = $('warnings').textContent = '';
   try {
-    const { rows } = await api('read', { tab: $('tab').value });
-    show(readMonth(rows));
+    const tabName = $('tab').value;
+    const { rows } = await api('read', { tab: tabName });
+    show(calculate(rows, tabName));
     say('Done.');
   } catch (e) { say(e.message); }
 };
