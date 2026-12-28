@@ -3,29 +3,92 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Read month</title>
+<title>Milk bills</title>
 <style>
-  body { max-width: 600px; margin: 0 auto; padding: 14px; font-family: Arial, sans-serif; }
-  input, select, button { box-sizing: border-box; width: 100%; font-size: 16px; padding: 10px; margin-top: 10px; }
-  table { width: 100%; border-collapse: collapse; margin-top: 14px; }
-  th, td { border: 1px solid #999; padding: 6px; text-align: right; }
-  #warnings { color: #b51f1f; white-space: pre-line; }
+  body { margin: 0; padding: 14px; font-family: Roboto, Arial, sans-serif; background: #eef1f4; color: #111; }
+  .panel { max-width: 600px; margin: 0 auto 14px; background: #fff; padding: 14px; border-radius: 8px; }
+  summary { font-weight: bold; font-size: 18px; }
+  label { display: block; margin-top: 10px; font-size: 14px; }
+  input, textarea, button { box-sizing: border-box; width: 100%; font: inherit; font-size: 16px; padding: 10px; }
+  button { margin-top: 12px; border: 0; border-radius: 6px; background: #146c43; color: #fff; font-weight: bold; }
+  button:disabled { opacity: .5; }
+  #preview { width: 100%; display: none; }
+  #status { text-align: center; }
+
+  #holder { position: fixed; left: -3000px; top: 0; }
+  #bill { width: 1080px; padding: 25px 55px 45px; box-sizing: border-box; background: #fff; font-size: 17px; line-height: 1.35; }
+  .top { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; font-weight: bold; font-size: 19px; }
+  .badge { border: 2px solid #888; color: #777; padding: 2px 6px; }
+  .box { border: 1.5px solid #222; }
+  .shop { text-align: center; padding: 18px 12px; }
+  .shop h1 { margin: 0 0 4px; font-size: 23px; color: #b51f1f; }
+  .party { display: flex; border-top: 0; }
+  .to { width: 486px; padding: 12px 10px; border-right: 1.5px solid #222; }
+  .info { flex: 1; display: flex; justify-content: space-around; align-items: center; text-align: center; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th, td { border: 1.5px solid #222; border-top: 0; padding: 8px 10px; text-align: right; vertical-align: top; overflow-wrap: break-word; }
+  th, .total td { background: #f4cccc; }
+  th { text-align: center; }
+  td.c { text-align: center; }
+  td.l { text-align: left; }
+  .body td { border-bottom: 0; }
+  .note td { font-weight: normal; padding-bottom: 8px; }
+  .words { margin-top: 10px; padding: 8px 10px; }
+  .terms { border-top: 0; padding: 8px 10px; white-space: pre-line; }
 </style>
 </head>
 <body>
-  <input id="pin" type="password" inputmode="numeric" placeholder="PIN">
-  <button id="open">Open</button>
-  <select id="tab"></select>
-  <button id="read">Read month</button>
-  <p id="status"></p>
-  <div id="result"></div>
-  <p id="warnings"></p>
 
+<div class="panel">
+  <label>PIN <input id="pin" type="password" inputmode="numeric"></label>
+  <button id="load">Open</button>
+</div>
+
+<details class="panel">
+  <summary>Settings</summary>
+  <label>Bill title <input data-s="title"></label>
+  <label>Copy label <input data-s="copyLabel"></label>
+  <label>Business name <input data-s="shopName"></label>
+  <label>Address <textarea data-s="address" rows="3"></textarea></label>
+  <label>Mobile <input data-s="mobile" type="tel"></label>
+  <label>Days until due <input data-s="dueDays" type="number"></label>
+  <label>Terms (one per line) <textarea data-s="terms" rows="3"></textarea></label>
+  <button id="save">Save settings</button>
+</details>
+
+<details class="panel" open>
+  <summary>Bill</summary>
+  <label>Customer code <input data-b="code"></label>
+  <label>Customer mobile <input data-b="phone" type="tel"></label>
+  <label>Invoice number <input data-b="number"></label>
+  <label>Invoice date <input data-b="date" type="date"></label>
+  <label>Items, one per line: name, litres, rate
+    <textarea data-b="items" rows="3" placeholder="Item name, 10, 50"></textarea></label>
+  <label>Adjustment note (optional) <input data-b="note"></label>
+  <label>Adjustment amount <input data-b="extra" type="number"></label>
+  <label>Received amount <input data-b="received" type="number"></label>
+  <button id="make">Preview bill</button>
+</details>
+
+<p id="status"></p>
+<div class="panel">
+  <img id="preview" alt="Bill preview">
+  <button id="share" disabled>Share bill</button>
+</div>
+<div id="holder"><div id="bill"></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script>
 const SCRIPT_URL = 'PASTE_YOUR_WEB_APP_URL_HERE';
-const MILK = { G: 'Gokul', A: 'Amul', M: 'M' };
 const $ = id => document.getElementById(id);
+let settings = null;
+let file = null;
+
 const say = text => $('status').textContent = text;
+const esc = text => String(text || '').replace(/[&<>"]/g,
+  c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const money = n => n.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const val = key => document.querySelector(`[data-b="${key}"]`).value.trim();
 
 async function api(action, data) {
   const res = await fetch(SCRIPT_URL, {
@@ -34,83 +97,126 @@ async function api(action, data) {
   });
   const out = await res.json();
   if (!out.ok) throw new Error(out.error);
-  return out;
+  settings = out.settings;
+  document.querySelectorAll('[data-s]').forEach(el => el.value = settings[el.dataset.s] || '');
 }
 
-// "0.5" uses the row's product; "1A 0.5G" names each milk
-function parseCell(text, initial) {
-  const value = text.toUpperCase().trim();
-  if (!value) return [];
-  if (!isNaN(value)) return MILK[initial] ? [[initial, Number(value)]] : null;
-  const pattern = /(\d*\.?\d+)\s*([GAM])/g;
-  if (value.replace(pattern, '').trim()) return null;
-  return [...value.matchAll(pattern)].map(m => [m[2], Number(m[1])]);
-}
-
-function readMonth(rows) {
-  const top = rows.findIndex(r => r.some(c => c.trim() === 'Total Items'));
-  if (top < 0) throw new Error('No "Total Items" heading in this tab.');
-  const head = rows[top].map(c => c.trim());
-  const totalCol = head.indexOf('Total Items');
-  const initialCol = head.findIndex(c => /initial/i.test(c));
-  const pendingCol = head.indexOf('Pending');
-  if (initialCol < 1) throw new Error('No "Initials" heading in this tab.');
-
-  const customers = {}, warnings = [];
-  rows.slice(top + 1).forEach((row, i) => {
-    const code = row[initialCol - 1].trim().toUpperCase();
-    if (!code) return;
-    const initial = row[initialCol].trim().toUpperCase();
-    const c = customers[code] || (customers[code] = { days: {}, pending: 0 });
-    c.pending += Number((row[pendingCol] || '').replace(/[₹,\s]/g, '')) || 0;
-
-    for (let col = initialCol + 1; col < totalCol; col++) {
-      const day = parseInt(head[col], 10);
-      const entries = parseCell(row[col], initial);
-      if (entries === null) {
-        warnings.push(`${code}, row ${top + i + 2}, day ${day}: "${row[col]}"`);
-        continue;
-      }
-      entries.forEach(([milk, litres]) => {
-        c.days[day] = c.days[day] || {};
-        c.days[day][milk] = (c.days[day][milk] || 0) + litres;
-      });
-    }
-  });
-  return { customers, warnings };
-}
-
-function show({ customers, warnings }) {
-  const esc = t => String(t).replace(/</g, '&lt;');
-  let body = '';
-  Object.entries(customers).forEach(([code, c]) => {
-    const sum = milk => Object.values(c.days).reduce((s, d) => s + (d[milk] || 0), 0);
-    const g = sum('G'), a = sum('A'), m = sum('M');
-    if (g || a || m || c.pending) {
-      body += `<tr><td>${esc(code)}</td><td>${g}</td><td>${a}</td><td>${m}</td><td>${c.pending}</td></tr>`;
-    }
-  });
-  $('result').innerHTML = '<table><tr><th>Customer</th><th>Gokul L</th><th>Amul L</th><th>M L</th><th>Pending ₹</th></tr>' + body + '</table>';
-  $('warnings').textContent = warnings.length ? 'Please check these cells:\n' + warnings.join('\n') : '';
-}
-
-$('open').onclick = async () => {
+$('load').onclick = async () => {
   say('Loading…');
+  try { await api('get'); say('Settings loaded.'); }
+  catch (e) { say('Could not load: ' + e.message); }
+};
+
+$('save').onclick = async () => {
+  if (!settings) return say('Open with your PIN first.');
+  const data = {};
+  document.querySelectorAll('[data-s]').forEach(el => data[el.dataset.s] = el.value.trim());
+  say('Saving…');
+  try { await api('save', { settings: data }); reset(); say('Settings saved.'); }
+  catch (e) { say('Could not save: ' + e.message); }
+};
+
+function words(n) {
+  const one = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten',
+    'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const ten = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  if (n < 20) return one[n];
+  if (n < 100) return (ten[Math.floor(n / 10)] + ' ' + one[n % 10]).trim();
+  for (const [size, name] of [[10000000, 'Crore'], [100000, 'Lakh'], [1000, 'Thousand'], [100, 'Hundred']]) {
+    if (n >= size) return (words(Math.floor(n / size)) + ' ' + name + ' ' + words(n % size)).trim();
+  }
+}
+
+function amountInWords(total) {
+  const paise = Math.round(total * 100);
+  const rupees = Math.floor(paise / 100);
+  const rest = paise % 100;
+  return (words(rupees) || 'Zero') + ' Rupees' + (rest ? ' and ' + words(rest) + ' Paise' : '');
+}
+
+function showDate(date) {
+  return date.toLocaleDateString('en-GB');
+}
+
+function buildBill() {
+  const items = val('items').split('\n').filter(line => line.trim()).map(line => {
+    const parts = line.split(',').map(p => p.trim());
+    const qty = Number(parts[1]), rate = Number(parts[2]);
+    if (parts.length !== 3 || !(qty > 0) || !(rate > 0)) throw new Error('Check this item line: ' + line);
+    return { name: parts[0], qty, rate, amount: qty * rate };
+  });
+  if (!items.length || !val('code') || !val('date')) throw new Error('Enter customer code, date and items.');
+
+  const extra = Number(val('extra')) || 0;
+  const total = items.reduce((sum, i) => sum + i.amount, 0) + extra;
+  const litres = items.reduce((sum, i) => sum + i.qty, 0);
+  const date = new Date(val('date') + 'T00:00:00');
+  const due = new Date(date);
+  due.setDate(due.getDate() + (Number(settings.dueDays) || 0));
+
+  const rows = items.map((i, n) => `<tr class="body"><td class="c">${n + 1}</td><td class="l">${esc(i.name)}</td>
+    <td>${money(i.qty)} LTR</td><td>${money(i.rate)}</td><td>${money(i.amount)}</td></tr>`).join('');
+  const gap = Math.max(40, 820 - items.length * 40);
+  const note = (val('note') || extra) ? `<tr class="body note"><td></td><td><b><i>${esc(val('note'))}</i></b></td>
+    <td>-</td><td>${money(extra)}</td><td>₹ ${money(extra)}</td></tr>` : '';
+
+  $('bill').innerHTML = `
+    <div class="top">${esc(settings.title)} <span class="badge">${esc(settings.copyLabel)}</span></div>
+    <div class="box shop"><h1>${esc(settings.shopName)}</h1><div>${esc(settings.address)}</div>
+      <div><b>Mobile:</b> ${esc(settings.mobile)}</div></div>
+    <div class="box party">
+      <div class="to">BILL TO<br><b>${esc(val('code'))}</b><br>Mobile: ${esc(val('phone'))}</div>
+      <div class="info">
+        <div><b>Invoice No.</b><br>${esc(val('number'))}</div>
+        <div><b>Invoice Date</b><br>${showDate(date)}</div>
+        <div><b>Due Date</b><br>${showDate(due)}</div>
+      </div>
+    </div>
+    <table>
+      <colgroup><col style="width:89px"><col><col style="width:98px"><col style="width:85px"><col style="width:127px"></colgroup>
+      <tr><th>S.NO.</th><th>ITEMS</th><th>QTY.</th><th>RATE</th><th>AMOUNT</th></tr>
+      ${rows}
+      <tr class="body" style="height:${gap}px"><td></td><td></td><td></td><td></td><td></td></tr>
+      ${note}
+      <tr class="total"><td style="border-top:1.5px solid #222"></td><td style="border-top:1.5px solid #222"><b>TOTAL</b></td>
+        <td style="border-top:1.5px solid #222"><b>${money(litres)}</b></td><td style="border-top:1.5px solid #222"></td>
+        <td style="border-top:1.5px solid #222"><b>₹ ${money(total)}</b></td></tr>
+      <tr><td></td><td><b>RECEIVED AMOUNT</b></td><td></td><td></td><td><b>₹ ${money(Number(val('received')) || 0)}</b></td></tr>
+    </table>
+    <div class="box words"><b>Total Amount (in words)</b><br>${amountInWords(total)}</div>
+    <div class="box terms"><b>Terms and Conditions</b>
+${esc(settings.terms)}</div>`;
+}
+
+function reset() {
+  file = null;
+  $('share').disabled = true;
+  $('preview').style.display = 'none';
+}
+document.querySelectorAll('[data-b]').forEach(el => el.addEventListener('input', reset));
+
+$('make').onclick = async () => {
+  reset();
+  if (!settings || !settings.shopName) return say('Open with your PIN and save your settings first.');
   try {
-    const { tabs } = await api('tabs');
-    $('tab').replaceChildren(...tabs.map(name => new Option(name, name)));
-    say('Select the month.');
+    buildBill();
+    say('Creating image…');
+    const canvas = await html2canvas($('bill'), { scale: 1.5, windowWidth: 1200 });
+    const blob = await new Promise(done => canvas.toBlob(done, 'image/png'));
+    file = new File([blob], `Bill-${val('code')}.png`, { type: 'image/png' });
+    $('preview').src = canvas.toDataURL('image/png');
+    $('preview').style.display = 'block';
+    $('share').disabled = false;
+    say('Check the bill, then share it.');
   } catch (e) { say(e.message); }
 };
 
-$('read').onclick = async () => {
-  say('Reading…');
-  $('result').innerHTML = $('warnings').textContent = '';
-  try {
-    const { rows } = await api('read', { tab: $('tab').value });
-    show(readMonth(rows));
-    say('Done.');
-  } catch (e) { say(e.message); }
+$('share').onclick = async () => {
+  if (!navigator.canShare || !navigator.canShare({ files: [file] })) {
+    return say('This browser cannot share images. Use Chrome or Safari on your phone.');
+  }
+  try { await navigator.share({ files: [file] }); say('Shared.'); }
+  catch (e) { say(e.name === 'AbortError' ? 'Sharing cancelled.' : 'Sharing failed: ' + e.message); }
 };
 </script>
 </body>
