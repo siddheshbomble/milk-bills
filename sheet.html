@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Read month</title>
+<style>
+  body { max-width: 600px; margin: 0 auto; padding: 14px; font-family: Arial, sans-serif; }
+  input, select, button { box-sizing: border-box; width: 100%; font-size: 16px; padding: 10px; margin-top: 10px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 14px; }
+  th, td { border: 1px solid #999; padding: 6px; text-align: right; }
+  #warnings { color: #b51f1f; white-space: pre-line; }
+</style>
+</head>
+<body>
+  <input id="pin" type="password" inputmode="numeric" placeholder="PIN">
+  <button id="open">Open</button>
+  <select id="tab"></select>
+  <button id="read">Read month</button>
+  <p id="status"></p>
+  <div id="result"></div>
+  <p id="warnings"></p>
+
+<script>
+const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbySbFi2wpGmGK8ZaRA_ZUB2TUTTU3p-wlRj6B3L_FRrPD8sTWBHI_JUp_LG0JoY7OGcuA/exec';
+const MILK = { G: 'Gokul', A: 'Amul', M: 'M' };
+const $ = id => document.getElementById(id);
+const say = text => $('status').textContent = text;
+
+async function api(action, data) {
+  const res = await fetch(SCRIPT_URL, {
+    method: 'POST',
+    body: JSON.stringify({ pin: $('pin').value, action, ...data })
+  });
+  const out = await res.json();
+  if (!out.ok) throw new Error(out.error);
+  return out;
+}
+
+// "0.5" uses the row's product; "1A 0.5G" names each milk
+function parseCell(text, initial) {
+  const value = text.toUpperCase().trim();
+  if (!value) return [];
+  if (!isNaN(value)) return MILK[initial] ? [[initial, Number(value)]] : null;
+  const pattern = /(\d*\.?\d+)\s*([GAM])/g;
+  if (value.replace(pattern, '').trim()) return null;
+  return [...value.matchAll(pattern)].map(m => [m[2], Number(m[1])]);
+}
+
+function readMonth(rows) {
+  const top = rows.findIndex(r => r.some(c => c.trim() === 'Total Items'));
+  if (top < 0) throw new Error('No "Total Items" heading in this tab.');
+  const head = rows[top].map(c => c.trim());
+  const totalCol = head.indexOf('Total Items');
+  const initialCol = head.findIndex(c => /initial/i.test(c));
+  const pendingCol = head.indexOf('Pending');
+  if (initialCol < 1) throw new Error('No "Initials" heading in this tab.');
+
+  const customers = {}, warnings = [];
+  rows.slice(top + 1).forEach((row, i) => {
+    const code = row[initialCol - 1].trim().toUpperCase();
+    if (!code) return;
+    const initial = row[initialCol].trim().toUpperCase();
+    const c = customers[code] || (customers[code] = { days: {}, pending: 0 });
+    c.pending += Number((row[pendingCol] || '').replace(/[₹,\s]/g, '')) || 0;
+
+    for (let col = initialCol + 1; col < totalCol; col++) {
+      const day = parseInt(head[col], 10);
+      const entries = parseCell(row[col], initial);
+      if (entries === null) {
+        warnings.push(`${code}, row ${top + i + 2}, day ${day}: "${row[col]}"`);
+        continue;
+      }
+      entries.forEach(([milk, litres]) => {
+        c.days[day] = c.days[day] || {};
+        c.days[day][milk] = (c.days[day][milk] || 0) + litres;
+      });
+    }
+  });
+  return { customers, warnings };
+}
+
+function show({ customers, warnings }) {
+  const esc = t => String(t).replace(/</g, '&lt;');
+  let body = '';
+  Object.entries(customers).forEach(([code, c]) => {
+    const sum = milk => Object.values(c.days).reduce((s, d) => s + (d[milk] || 0), 0);
+    const g = sum('G'), a = sum('A'), m = sum('M');
+    if (g || a || m || c.pending) {
+      body += `<tr><td>${esc(code)}</td><td>${g}</td><td>${a}</td><td>${m}</td><td>${c.pending}</td></tr>`;
+    }
+  });
+  $('result').innerHTML = '<table><tr><th>Customer</th><th>Gokul L</th><th>Amul L</th><th>M L</th><th>Pending ₹</th></tr>' + body + '</table>';
+  $('warnings').textContent = warnings.length ? 'Please check these cells:\n' + warnings.join('\n') : '';
+}
+
+$('open').onclick = async () => {
+  say('Loading…');
+  try {
+    const { tabs } = await api('tabs');
+    $('tab').replaceChildren(...tabs.map(name => new Option(name, name)));
+    say('Select the month.');
+  } catch (e) { say(e.message); }
+};
+
+$('read').onclick = async () => {
+  say('Reading…');
+  $('result').innerHTML = $('warnings').textContent = '';
+  try {
+    const { rows } = await api('read', { tab: $('tab').value });
+    show(readMonth(rows));
+    say('Done.');
+  } catch (e) { say(e.message); }
+};
+</script>
+</body>
+</html>
