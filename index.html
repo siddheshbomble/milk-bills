@@ -15,7 +15,9 @@
   .list { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
   .list td { border-bottom: 1px solid #ccc; padding: 4px; }
   .list button { width: auto; padding: 6px 10px; font-size: 13px; }
-  #status { text-align: center; font-weight: bold; }
+  .actions { white-space: nowrap; text-align: right; }
+  #status { text-align: center; font-weight: bold; position: sticky; bottom: 0; background: #fff3cd; padding: 8px; }
+  #status:empty { display: none; }
   #warnings { color: #b51f1f; white-space: pre-line; }
   #viewer { display: none; }
   #preview { width: 100%; }
@@ -88,8 +90,6 @@
   <p id="warnings"></p>
 </div>
 
-<p id="status"></p>
-
 <div class="panel" id="viewer">
   <img id="preview" alt="Bill preview">
   <button id="share">Share bill</button>
@@ -103,11 +103,12 @@
     <button id="resetEdit">Reset to sheet values</button>
   </details>
 </div>
+<p id="status"></p>
 <div id="holder"><div id="bill"></div></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script>
-const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwGFKZWhkOH31pU8nKwQEdaqMhb7pil37vv7EAByupTVQQa08iGBgroU7CAG8Lq3cAO_Q/exec';
+const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbySbFi2wpGmGK8ZaRA_ZUB2TUTTU3p-wlRj6B3L_FRrPD8sTWBHI_JUp_LG0JoY7OGcuA/exec';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const $ = id => document.getElementById(id);
 const say = t => $('status').textContent = t;
@@ -116,7 +117,8 @@ const round = n => Math.round(n * 100) / 100;
 const money = n => round(n).toLocaleString('en-IN');
 const norm = t => t.replace(/\s/g, '').toUpperCase();
 
-let settings = {}, items = [], customers = [], bills = {}, month = '', current = '', file = null, opened = false;
+let settings = {}, items = [], customers = [], bills = {}, month = '', current = '', opened = false;
+let images = {}, busy = false;
 
 async function api(action, data) {
   const res = await fetch(SCRIPT_URL, { method: 'POST', body: JSON.stringify({ pin: $('pin').value, action, ...data }) });
@@ -148,6 +150,7 @@ $('saveSettings').onclick = () => opened ? run('Saving…', async () => {
   document.querySelectorAll('[data-s]').forEach(el => data[el.dataset.s] = el.value.trim());
   await api('write', { name: 'Settings', rows: Object.entries(data) });
   settings = data;
+  images = {};
   say('Settings saved.');
 }) : say('Open with your PIN first.');
 
@@ -168,6 +171,7 @@ async function writeItems(list) {
 async function writeCustomers(list) {
   await api('write', { name: 'Customers', rows: list.map(c => [c.code, c.name, c.phone]) });
   customers = list;
+  images = {};
   showLists();
   say('Saved.');
 }
@@ -188,8 +192,9 @@ $('saveCustomer').onclick = () => {
 };
 
 document.body.addEventListener('click', e => {
-  const { edit, del, n, view } = e.target.dataset;
+  const { edit, del, n, view, share } = e.target.dataset;
   if (view !== undefined) return openBill(view);
+  if (share !== undefined) return shareBill(share, e.target);
   if (edit === 'item') ['Code', 'Name', 'Unit', 'Price', 'From'].forEach(k => $('i' + k).value = items[n][k.toLowerCase()]);
   if (edit === 'customer') ['Code', 'Name', 'Phone'].forEach(k => $('c' + k).value = customers[n][k.toLowerCase()]);
   if (del && confirm('Delete this entry?')) {
@@ -278,11 +283,20 @@ const saveRows = codes => api('saveBills', { bills: codes.map(code => {
   return [$('tab').value, code, JSON.stringify(saved)];
 }) });
 
+// Old bills must not be shared under a newly selected month
+$('tab').onchange = () => {
+  bills = {};
+  images = {};
+  $('billList').innerHTML = $('warnings').textContent = '';
+  $('viewer').style.display = 'none';
+};
+
 $('generate').onclick = () => {
   if (!items.length) return say('Open with your PIN and add items first.');
   run('Generating…', async () => {
     $('viewer').style.display = 'none';
     $('billList').innerHTML = '';
+    images = {};
     const out = await api('read', { tab: $('tab').value });
     const calculated = calculate(out.rows, $('tab').value);
     const saved = Object.fromEntries(out.bills.map(r => [r[1], JSON.parse(r[2])]));
@@ -304,7 +318,8 @@ function showBills() {
   const rows = Object.entries(bills).map(([code, b]) => {
     sum += totalOf(content(b));
     return `<tr><td><b>${esc(code)}</b></td><td>${esc(b.number)}</td><td>₹ ${money(totalOf(content(b)))}</td>
-      <td>${b.sent ? '✅ Sent' : ''}${b.edit ? ' ✏️' : ''}</td><td><button data-view="${esc(code)}">View</button></td></tr>`;
+      <td>${b.sent ? '✅' : ''}${b.edit ? ' ✏️' : ''}</td>
+      <td class="actions"><button data-view="${esc(code)}">View</button> <button data-share="${esc(code)}">Share</button></td></tr>`;
   });
   $('billList').innerHTML = rows.join('') + `<tr><td colspan="5"><b>All bills: ₹ ${money(sum)}</b></td></tr>`;
 }
@@ -355,29 +370,63 @@ function drawBill(code) {
 ${esc(settings.terms)}</div>`;
 }
 
-function openBill(code) {
+// Creates the bill image once and keeps it until something changes
+async function makeImage(code) {
+  if (images[code]) return images[code];
+  drawBill(code);
+  const canvas = await html2canvas($('bill'), { scale: 1.5, windowWidth: 1200 });
+  const blob = await new Promise(done => canvas.toBlob(done, 'image/png'));
+  const file = new File([blob], `Bill-${code}-${bills[code].number}.png`, { type: 'image/png' });
+  return images[code] = { file, url: canvas.toDataURL('image/png') };
+}
+
+// Stops two bills being drawn at the same time
+async function oneAtATime(message, task) {
+  if (busy) return say('Please wait…');
   if (!settings.shopName) return say('Save your settings first.');
-  run('Creating bill…', async () => {
+  busy = true;
+  await run(message, task);
+  busy = false;
+}
+
+function openBill(code) {
+  return oneAtATime('Creating bill…', async () => {
     current = code;
-    file = null;
     $('viewer').style.display = 'none';
     const b = bills[code], d = content(b);
     $('eLines').value = d.lines.map(l => `${l.name}, ${l.qty}, ${l.rate}`).join('\n');
     $('eNotes').value = d.notes.map(x => `${x.text}, ${round(x.amount)}`).join('\n');
     $('ePending').value = d.pending;
     $('eReceived').value = b.received;
-    drawBill(code);
-    const canvas = await html2canvas($('bill'), { scale: 1.5, windowWidth: 1200 });
-    const blob = await new Promise(done => canvas.toBlob(done, 'image/png'));
-    file = new File([blob], `Bill-${code}-${b.number}.png`, { type: 'image/png' });
-    $('preview').src = canvas.toDataURL('image/png');
+    $('preview').src = (await makeImage(code)).url;
     $('viewer').style.display = 'block';
     $('viewer').scrollIntoView();
     say('Check the bill, then share it.');
   });
 }
 
+function shareBill(code, button) {
+  return oneAtATime('Preparing bill…', async () => {
+    const { file } = await makeImage(code);
+    if (!navigator.canShare || !navigator.canShare({ files: [file] })) return say('Sharing needs Chrome or Safari on your phone.');
+    try {
+      await navigator.share({ files: [file] });
+    } catch (e) {
+      if (e.name === 'NotAllowedError') {
+        button.textContent = 'Send';
+        return say(`Bill for ${code} is ready. Tap Send.`);
+      }
+      return say(e.name === 'AbortError' ? 'Sharing cancelled.' : e.message);
+    }
+    bills[code].sent = true;
+    await saveRows([code]);
+    showBills();
+    say(`${code} marked as sent.`);
+  });
+}
+
 async function saveCurrent() {
+  delete images[current];
   await saveRows([current]);
   showBills();
 }
@@ -399,25 +448,16 @@ $('saveEdit').onclick = () => run('Saving…', async () => {
   };
   Object.assign(bills[current], { edit, received: Number($('eReceived').value) || 0 });
   await saveCurrent();
-  openBill(current);
+  await openBill(current);
 });
 
 $('resetEdit').onclick = () => run('Resetting…', async () => {
   bills[current].edit = null;
   await saveCurrent();
-  openBill(current);
+  await openBill(current);
 });
 
-$('share').onclick = async () => {
-  if (!file || !navigator.canShare || !navigator.canShare({ files: [file] })) return say('Sharing needs Chrome or Safari on your phone.');
-  try { await navigator.share({ files: [file] }); }
-  catch (e) { return say(e.name === 'AbortError' ? 'Sharing cancelled.' : e.message); }
-  run('Marking as sent…', async () => {
-    bills[current].sent = true;
-    await saveCurrent();
-    say('Marked as sent.');
-  });
-};
+$('share').onclick = () => shareBill(current, $('share'));
 </script>
 </body>
 </html>
