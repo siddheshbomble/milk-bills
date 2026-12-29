@@ -6,14 +6,19 @@
 <title>Milk bills</title>
 <style>
   body { margin: 0; padding: 14px; font-family: Roboto, Arial, sans-serif; background: #eef1f4; color: #111; }
-  .panel { max-width: 600px; margin: 0 auto 14px; background: #fff; padding: 14px; border-radius: 8px; }
+  .panel { max-width: 600px; margin: 0 auto 14px; background: #fff; padding: 14px; border-radius: 8px; overflow-x: auto; }
   summary { font-weight: bold; font-size: 18px; }
   label { display: block; margin-top: 10px; font-size: 14px; }
-  input, textarea, button { box-sizing: border-box; width: 100%; font: inherit; font-size: 16px; padding: 10px; }
-  button { margin-top: 12px; border: 0; border-radius: 6px; background: #146c43; color: #fff; font-weight: bold; }
+  input, select, textarea, button { box-sizing: border-box; width: 100%; font: inherit; font-size: 16px; padding: 10px; margin-top: 6px; }
+  button { border: 0; border-radius: 6px; background: #146c43; color: #fff; font-weight: bold; }
   button:disabled { opacity: .5; }
-  #preview { width: 100%; display: none; }
-  #status { text-align: center; }
+  .list { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
+  .list td { border-bottom: 1px solid #ccc; padding: 4px; }
+  .list button { width: auto; padding: 6px 10px; font-size: 13px; }
+  #status { text-align: center; font-weight: bold; }
+  #warnings { color: #b51f1f; white-space: pre-line; }
+  #viewer { display: none; }
+  #preview { width: 100%; }
 
   #holder { position: fixed; left: -3000px; top: 0; }
   #bill { width: 1080px; padding: 25px 55px 45px; box-sizing: border-box; background: #fff; font-size: 17px; line-height: 1.35; }
@@ -25,14 +30,14 @@
   .party { display: flex; border-top: 0; }
   .to { width: 486px; padding: 12px 10px; border-right: 1.5px solid #222; }
   .info { flex: 1; display: flex; justify-content: space-around; align-items: center; text-align: center; }
-  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  th, td { border: 1.5px solid #222; border-top: 0; padding: 8px 10px; text-align: right; vertical-align: top; overflow-wrap: break-word; }
-  th, .total td { background: #f4cccc; }
-  th { text-align: center; }
-  td.c { text-align: center; }
-  td.l { text-align: left; }
-  .body td { border-bottom: 0; }
-  .note td { font-weight: normal; padding-bottom: 8px; }
+  #bill table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  #bill th, #bill td { border: 1.5px solid #222; border-top: 0; padding: 8px 10px; text-align: right; vertical-align: top; overflow-wrap: break-word; }
+  #bill th, #bill .total td { background: #f4cccc; }
+  #bill th { text-align: center; }
+  #bill .total td { border-top: 1.5px solid #222; font-weight: bold; }
+  #bill .body td { border-bottom: 0; }
+  #bill .l { text-align: left; }
+  #bill .c { text-align: center; }
   .words { margin-top: 10px; padding: 8px 10px; }
   .terms { border-top: 0; padding: 8px 10px; white-space: pre-line; }
 </style>
@@ -40,8 +45,8 @@
 <body>
 
 <div class="panel">
-  <label>PIN <input id="pin" type="password" inputmode="numeric"></label>
-  <button id="load">Open</button>
+  <input id="pin" type="password" placeholder="PIN">
+  <button id="open">Open</button>
 </div>
 
 <details class="panel">
@@ -52,171 +57,366 @@
   <label>Address <textarea data-s="address" rows="3"></textarea></label>
   <label>Mobile <input data-s="mobile" type="tel"></label>
   <label>Days until due <input data-s="dueDays" type="number"></label>
-  <label>Terms (one per line) <textarea data-s="terms" rows="3"></textarea></label>
-  <button id="save">Save settings</button>
+  <label>Terms <textarea data-s="terms" rows="3"></textarea></label>
+  <button id="saveSettings">Save settings</button>
 </details>
 
-<details class="panel" open>
-  <summary>Bill</summary>
-  <label>Customer code <input data-b="code"></label>
-  <label>Customer mobile <input data-b="phone" type="tel"></label>
-  <label>Invoice number <input data-b="number"></label>
-  <label>Invoice date <input data-b="date" type="date"></label>
-  <label>Items, one per line: name, litres, rate
-    <textarea data-b="items" rows="3" placeholder="Item name, 10, 50"></textarea></label>
-  <label>Adjustment note (optional) <input data-b="note"></label>
-  <label>Adjustment amount <input data-b="extra" type="number"></label>
-  <label>Received amount <input data-b="received" type="number"></label>
-  <button id="make">Preview bill</button>
+<details class="panel">
+  <summary>Items and rates</summary>
+  <input id="iCode" maxlength="1" placeholder="Code (G or A)">
+  <input id="iName" placeholder="Item name">
+  <input id="iUnit" value="LTR" placeholder="Unit">
+  <input id="iPrice" type="number" step="0.01" placeholder="Price">
+  <label>Effective from <input id="iFrom" type="date"></label>
+  <button id="saveItem">Save item / rate</button>
+  <table class="list" id="itemList"></table>
 </details>
+
+<details class="panel">
+  <summary>Customers</summary>
+  <input id="cCode" placeholder="Code, same as sheet (D-6)">
+  <input id="cName" placeholder="Name (optional)">
+  <input id="cPhone" type="tel" placeholder="Mobile number">
+  <button id="saveCustomer">Save customer</button>
+  <table class="list" id="customerList"></table>
+</details>
+
+<div class="panel">
+  <select id="tab"></select>
+  <button id="generate">Generate bills</button>
+  <table class="list" id="billList"></table>
+  <p id="warnings"></p>
+</div>
 
 <p id="status"></p>
-<div class="panel">
+
+<div class="panel" id="viewer">
   <img id="preview" alt="Bill preview">
-  <button id="share" disabled>Share bill</button>
+  <button id="share">Share bill</button>
+  <details>
+    <summary>Edit bill</summary>
+    <label>Items: name, litres, rate<textarea id="eLines" rows="3"></textarea></label>
+    <label>Notes: text, amount<textarea id="eNotes" rows="3"></textarea></label>
+    <label>Previous pending<input id="ePending" type="number"></label>
+    <label>Received amount<input id="eReceived" type="number"></label>
+    <button id="saveEdit">Save changes</button>
+    <button id="resetEdit">Reset to sheet values</button>
+  </details>
 </div>
 <div id="holder"><div id="bill"></div></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script>
-const SCRIPT_URL = 'PASTE_YOUR_WEB_APP_URL_HERE';
+const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbySbFi2wpGmGK8ZaRA_ZUB2TUTTU3p-wlRj6B3L_FRrPD8sTWBHI_JUp_LG0JoY7OGcuA/exec';
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const $ = id => document.getElementById(id);
-let settings = null;
-let file = null;
+const say = t => $('status').textContent = t;
+const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const round = n => Math.round(n * 100) / 100;
+const money = n => round(n).toLocaleString('en-IN');
+const norm = t => t.replace(/\s/g, '').toUpperCase();
 
-const say = text => $('status').textContent = text;
-const esc = text => String(text || '').replace(/[&<>"]/g,
-  c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const money = n => n.toLocaleString('en-IN', { maximumFractionDigits: 2 });
-const val = key => document.querySelector(`[data-b="${key}"]`).value.trim();
+let settings = {}, items = [], customers = [], bills = {}, month = '', current = '', file = null, opened = false;
 
 async function api(action, data) {
-  const res = await fetch(SCRIPT_URL, {
-    method: 'POST',
-    body: JSON.stringify({ pin: $('pin').value, action, ...data })
-  });
+  const res = await fetch(SCRIPT_URL, { method: 'POST', body: JSON.stringify({ pin: $('pin').value, action, ...data }) });
   const out = await res.json();
   if (!out.ok) throw new Error(out.error);
-  settings = out.settings;
-  document.querySelectorAll('[data-s]').forEach(el => el.value = settings[el.dataset.s] || '');
+  return out;
 }
 
-$('load').onclick = async () => {
-  say('Loading…');
-  try { await api('get'); say('Settings loaded.'); }
-  catch (e) { say('Could not load: ' + e.message); }
-};
+// Runs a task and shows any error on screen
+async function run(message, task) {
+  say(message);
+  try { await task(); } catch (e) { say(e.message); }
+}
 
-$('save').onclick = async () => {
-  if (!settings) return say('Open with your PIN first.');
+$('open').onclick = () => run('Loading…', async () => {
+  const out = await api('open');
+  settings = Object.fromEntries(out.settings.map(r => [r[0], r[1]]));
+  items = out.items.map(r => ({ code: r[0], name: r[1], unit: r[2], price: Number(r[3]), from: r[4] }));
+  customers = out.customers.map(r => ({ code: r[0], name: r[1] || '', phone: r[2] || '' }));
+  document.querySelectorAll('[data-s]').forEach(el => el.value = settings[el.dataset.s] || '');
+  $('tab').replaceChildren(...out.tabs.map(n => new Option(n, n)));
+  opened = true;
+  showLists();
+  say('Select the month.');
+});
+
+$('saveSettings').onclick = () => opened ? run('Saving…', async () => {
   const data = {};
   document.querySelectorAll('[data-s]').forEach(el => data[el.dataset.s] = el.value.trim());
-  say('Saving…');
-  try { await api('save', { settings: data }); reset(); say('Settings saved.'); }
-  catch (e) { say('Could not save: ' + e.message); }
+  await api('write', { name: 'Settings', rows: Object.entries(data) });
+  settings = data;
+  say('Settings saved.');
+}) : say('Open with your PIN first.');
+
+function showLists() {
+  const row = (cells, type, n) => `<tr>${cells.map(c => `<td>${esc(c)}</td>`).join('')}
+    <td><button data-edit="${type}" data-n="${n}">Edit</button> <button data-del="${type}" data-n="${n}">Delete</button></td></tr>`;
+  $('itemList').innerHTML = items.map((i, n) => row([i.code, i.name, i.price, i.from], 'item', n)).join('');
+  $('customerList').innerHTML = customers.map((c, n) => row([c.code, c.name, c.phone], 'customer', n)).join('');
+}
+
+async function writeItems(list) {
+  await api('write', { name: 'Items', rows: list.map(i => [i.code, i.name, i.unit, i.price, i.from]) });
+  items = list;
+  showLists();
+  say('Saved. Generate bills again.');
+}
+
+async function writeCustomers(list) {
+  await api('write', { name: 'Customers', rows: list.map(c => [c.code, c.name, c.phone]) });
+  customers = list;
+  showLists();
+  say('Saved.');
+}
+
+$('saveItem').onclick = () => {
+  const item = { code: norm($('iCode').value), name: $('iName').value.trim(), unit: $('iUnit').value.trim(),
+    price: Number($('iPrice').value), from: $('iFrom').value };
+  if (!opened || !/^[A-Z]$/.test(item.code) || !item.name || !(item.price > 0) || !item.from) return say('Open first, then fill all item fields.');
+  const list = items.filter(i => !(i.code === item.code && i.from === item.from)).concat(item)
+    .sort((a, b) => a.code.localeCompare(b.code) || a.from.localeCompare(b.from));
+  run('Saving…', () => writeItems(list));
 };
 
+$('saveCustomer').onclick = () => {
+  const c = { code: norm($('cCode').value), name: $('cName').value.trim(), phone: $('cPhone').value.trim() };
+  if (!opened || !c.code || !c.phone) return say('Open first, then enter code and mobile.');
+  run('Saving…', () => writeCustomers(customers.filter(x => x.code !== c.code).concat(c)));
+};
+
+document.body.addEventListener('click', e => {
+  const { edit, del, n, view } = e.target.dataset;
+  if (view !== undefined) return openBill(view);
+  if (edit === 'item') ['Code', 'Name', 'Unit', 'Price', 'From'].forEach(k => $('i' + k).value = items[n][k.toLowerCase()]);
+  if (edit === 'customer') ['Code', 'Name', 'Phone'].forEach(k => $('c' + k).value = customers[n][k.toLowerCase()]);
+  if (del && confirm('Delete this entry?')) {
+    const keep = (_, i) => i !== Number(n);
+    run('Deleting…', () => del === 'item' ? writeItems(items.filter(keep)) : writeCustomers(customers.filter(keep)));
+  }
+});
+
+function parseCell(text, initial, codes) {
+  const v = text.toUpperCase().trim();
+  if (!v) return [];
+  if (!isNaN(v)) return codes.includes(initial) ? [[initial, Number(v)]] : null;
+  const pattern = new RegExp(`(\\d*\\.?\\d+)\\s*([${codes.join('')}])`, 'g');
+  if (v.replace(pattern, '').trim()) return null;
+  return [...v.matchAll(pattern)].map(m => [m[2], Number(m[1])]);
+}
+
+function rateOn(code, date) {
+  return items.filter(i => i.code === code && i.from <= date).sort((a, b) => a.from.localeCompare(b.from)).pop();
+}
+
+function ordinal(d) {
+  return d + (d % 10 === 1 && d !== 11 ? 'st' : d % 10 === 2 && d !== 12 ? 'nd' : d % 10 === 3 && d !== 13 ? 'rd' : 'th');
+}
+
+// Returns { customerCode: { lines, notes, pending } } for one month tab
+function calculate(rows, tabName) {
+  const match = tabName.match(/^\s*([a-z]{3})[a-z]*[\s\-_]*(\d{4})\s*$/i);
+  const m = match ? MONTHS.findIndex(x => x.slice(0, 3).toLowerCase() === match[1].toLowerCase()) : -1;
+  if (m < 0) throw new Error('Name the tab like Nov2026.');
+  month = String(m + 1).padStart(2, '0') + match[2];
+  const dateOf = d => `${match[2]}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+
+  const top = rows.findIndex(r => r.some(c => c.trim() === 'Total Items'));
+  if (top < 0) throw new Error('No "Total Items" heading in this tab.');
+  const head = rows[top].map(c => c.trim());
+  const end = head.indexOf('Total Items');
+  const ic = head.findIndex(c => /initial/i.test(c));
+  const pc = head.indexOf('Pending');
+  if (ic < 1) throw new Error('No "Initials" heading in this tab.');
+  const codes = [...new Set(items.map(i => i.code))];
+  const result = {}, warnings = [];
+
+  rows.slice(top + 1).forEach((row, r) => {
+    const code = norm(row[ic - 1]);
+    if (!code) return;
+    const c = result[code] || (result[code] = { lines: {}, notes: {}, pending: 0 });
+    c.pending += Number((row[pc] || '').replace(/[₹,\s]/g, '')) || 0;
+    for (let col = ic + 1; col < end; col++) {
+      const day = parseInt(head[col], 10);
+      const entries = parseCell(row[col], norm(row[ic]), codes);
+      const where = `${code}, row ${top + r + 2}, day ${day}`;
+      if (!entries) { warnings.push(`${where}: check "${row[col]}"`); continue; }
+      entries.forEach(([milk, qty]) => {
+        const rate = rateOn(milk, dateOf(day));
+        if (!rate) return warnings.push(`${where}: no rate for ${milk}`);
+        const base = rateOn(milk, dateOf(1)) || rate;
+        const line = c.lines[milk] || (c.lines[milk] = { name: base.name, qty: 0, rate: base.price });
+        line.qty += qty;
+        const diff = rate.price - line.rate;
+        if (diff) {
+          const note = c.notes[milk + rate.from] || (c.notes[milk + rate.from] = {
+            text: `${base.name} Rate ${diff > 0 ? 'Increased' : 'Decreased'} From ${ordinal(Number(rate.from.slice(8)))} ${MONTHS[m]} By ${Math.abs(diff)}₹/Liter`,
+            amount: 0 });
+          note.amount += qty * diff;
+        }
+      });
+    }
+  });
+
+  for (const code in result) {
+    const c = result[code];
+    c.lines = Object.values(c.lines);
+    c.notes = Object.values(c.notes);
+    if (!c.lines.length && !c.pending) delete result[code];
+  }
+  $('warnings').textContent = warnings.length ? 'Please check:\n' + warnings.join('\n') : '';
+  return result;
+}
+
+const content = b => b.edit || b.auto;
+const totalOf = d => round(d.lines.reduce((s, l) => s + l.qty * l.rate, 0) + d.notes.reduce((s, x) => s + x.amount, 0) + d.pending);
+const today = () => new Date().toLocaleDateString('en-CA');
+const saveRows = codes => api('saveBills', { bills: codes.map(code => {
+  const { auto, ...saved } = bills[code];
+  return [$('tab').value, code, JSON.stringify(saved)];
+}) });
+
+$('generate').onclick = () => {
+  if (!items.length) return say('Open with your PIN and add items first.');
+  run('Generating…', async () => {
+    $('viewer').style.display = 'none';
+    $('billList').innerHTML = '';
+    const out = await api('read', { tab: $('tab').value });
+    const calculated = calculate(out.rows, $('tab').value);
+    const saved = Object.fromEntries(out.bills.map(r => [r[1], JSON.parse(r[2])]));
+    let last = Math.max(0, ...Object.values(saved).map(b => Number(b.number.split('-')[1])));
+    bills = {};
+    const fresh = [];
+    for (const [code, auto] of Object.entries(calculated)) {
+      if (!saved[code]) fresh.push(code);
+      bills[code] = { ...(saved[code] || { number: `${month}-${String(++last).padStart(2, '0')}`, date: today(), received: 0, sent: false, edit: null }), auto };
+    }
+    if (fresh.length) await saveRows(fresh);
+    showBills();
+    say('Check each bill, then share.');
+  });
+};
+
+function showBills() {
+  let sum = 0;
+  const rows = Object.entries(bills).map(([code, b]) => {
+    sum += totalOf(content(b));
+    return `<tr><td><b>${esc(code)}</b></td><td>${esc(b.number)}</td><td>₹ ${money(totalOf(content(b)))}</td>
+      <td>${b.sent ? '✅ Sent' : ''}${b.edit ? ' ✏️' : ''}</td><td><button data-view="${esc(code)}">View</button></td></tr>`;
+  });
+  $('billList').innerHTML = rows.join('') + `<tr><td colspan="5"><b>All bills: ₹ ${money(sum)}</b></td></tr>`;
+}
+
 function words(n) {
-  const one = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten',
-    'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const one = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
   const ten = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
   if (n < 20) return one[n];
   if (n < 100) return (ten[Math.floor(n / 10)] + ' ' + one[n % 10]).trim();
-  for (const [size, name] of [[10000000, 'Crore'], [100000, 'Lakh'], [1000, 'Thousand'], [100, 'Hundred']]) {
+  for (const [size, name] of [[1e7, 'Crore'], [1e5, 'Lakh'], [1000, 'Thousand'], [100, 'Hundred']]) {
     if (n >= size) return (words(Math.floor(n / size)) + ' ' + name + ' ' + words(n % size)).trim();
   }
 }
 
 function amountInWords(total) {
-  const paise = Math.round(total * 100);
-  const rupees = Math.floor(paise / 100);
-  const rest = paise % 100;
-  return (words(rupees) || 'Zero') + ' Rupees' + (rest ? ' and ' + words(rest) + ' Paise' : '');
+  const p = Math.round(Math.abs(total) * 100);
+  return (words(Math.floor(p / 100)) || 'Zero') + ' Rupees' + (p % 100 ? ' and ' + words(p % 100) + ' Paise' : '');
 }
 
-function showDate(date) {
-  return date.toLocaleDateString('en-GB');
-}
-
-function buildBill() {
-  const items = val('items').split('\n').filter(line => line.trim()).map(line => {
-    const parts = line.split(',').map(p => p.trim());
-    const qty = Number(parts[1]), rate = Number(parts[2]);
-    if (parts.length !== 3 || !(qty > 0) || !(rate > 0)) throw new Error('Check this item line: ' + line);
-    return { name: parts[0], qty, rate, amount: qty * rate };
-  });
-  if (!items.length || !val('code') || !val('date')) throw new Error('Enter customer code, date and items.');
-
-  const extra = Number(val('extra')) || 0;
-  const total = items.reduce((sum, i) => sum + i.amount, 0) + extra;
-  const litres = items.reduce((sum, i) => sum + i.qty, 0);
-  const date = new Date(val('date') + 'T00:00:00');
+function drawBill(code) {
+  const b = bills[code], d = content(b);
+  const c = customers.find(x => x.code === code) || {};
+  const date = new Date(b.date + 'T00:00:00');
   const due = new Date(date);
-  due.setDate(due.getDate() + (Number(settings.dueDays) || 0));
-
-  const rows = items.map((i, n) => `<tr class="body"><td class="c">${n + 1}</td><td class="l">${esc(i.name)}</td>
-    <td>${money(i.qty)} LTR</td><td>${money(i.rate)}</td><td>${money(i.amount)}</td></tr>`).join('');
-  const gap = Math.max(40, 820 - items.length * 40);
-  const note = (val('note') || extra) ? `<tr class="body note"><td></td><td><b><i>${esc(val('note'))}</i></b></td>
-    <td>-</td><td>${money(extra)}</td><td>₹ ${money(extra)}</td></tr>` : '';
+  due.setDate(due.getDate() + (Number(settings.dueDays) || 7));
+  const show = x => x.toLocaleDateString('en-GB');
+  const extra = d.notes.map(x => `<tr class="body"><td></td><td><b><i>${esc(x.text)}</i></b></td><td>-</td><td>${money(x.amount)}</td><td>₹ ${money(x.amount)}</td></tr>`).join('')
+    + (d.pending ? `<tr class="body"><td></td><td><b><i>Previous Pending</i></b></td><td>-</td><td>-</td><td>₹ ${money(d.pending)}</td></tr>` : '');
 
   $('bill').innerHTML = `
     <div class="top">${esc(settings.title)} <span class="badge">${esc(settings.copyLabel)}</span></div>
-    <div class="box shop"><h1>${esc(settings.shopName)}</h1><div>${esc(settings.address)}</div>
-      <div><b>Mobile:</b> ${esc(settings.mobile)}</div></div>
+    <div class="box shop"><h1>${esc(settings.shopName)}</h1><div>${esc(settings.address)}</div><div><b>Mobile:</b> ${esc(settings.mobile)}</div></div>
     <div class="box party">
-      <div class="to">BILL TO<br><b>${esc(val('code'))}</b><br>Mobile: ${esc(val('phone'))}</div>
-      <div class="info">
-        <div><b>Invoice No.</b><br>${esc(val('number'))}</div>
-        <div><b>Invoice Date</b><br>${showDate(date)}</div>
-        <div><b>Due Date</b><br>${showDate(due)}</div>
-      </div>
+      <div class="to">BILL TO<br><b>${esc(c.name || code)}</b>${c.name ? ' (' + esc(code) + ')' : ''}<br>Mobile: ${esc(c.phone)}</div>
+      <div class="info"><div><b>Invoice No.</b><br>${esc(b.number)}</div><div><b>Invoice Date</b><br>${show(date)}</div><div><b>Due Date</b><br>${show(due)}</div></div>
     </div>
     <table>
       <colgroup><col style="width:89px"><col><col style="width:98px"><col style="width:85px"><col style="width:127px"></colgroup>
       <tr><th>S.NO.</th><th>ITEMS</th><th>QTY.</th><th>RATE</th><th>AMOUNT</th></tr>
-      ${rows}
-      <tr class="body" style="height:${gap}px"><td></td><td></td><td></td><td></td><td></td></tr>
-      ${note}
-      <tr class="total"><td style="border-top:1.5px solid #222"></td><td style="border-top:1.5px solid #222"><b>TOTAL</b></td>
-        <td style="border-top:1.5px solid #222"><b>${money(litres)}</b></td><td style="border-top:1.5px solid #222"></td>
-        <td style="border-top:1.5px solid #222"><b>₹ ${money(total)}</b></td></tr>
-      <tr><td></td><td><b>RECEIVED AMOUNT</b></td><td></td><td></td><td><b>₹ ${money(Number(val('received')) || 0)}</b></td></tr>
+      ${d.lines.map((l, n) => `<tr class="body"><td class="c">${n + 1}</td><td class="l">${esc(l.name)}</td><td>${money(l.qty)} LTR</td><td>${money(l.rate)}</td><td>${money(l.qty * l.rate)}</td></tr>`).join('')}
+      <tr class="body" style="height:${Math.max(40, 780 - d.lines.length * 40)}px"><td></td><td></td><td></td><td></td><td></td></tr>
+      ${extra}
+      <tr class="total"><td></td><td>TOTAL</td><td>${money(d.lines.reduce((s, l) => s + l.qty, 0))}</td><td></td><td>₹ ${money(totalOf(d))}</td></tr>
+      <tr><td></td><td><b>RECEIVED AMOUNT</b></td><td></td><td></td><td><b>₹ ${money(b.received)}</b></td></tr>
     </table>
-    <div class="box words"><b>Total Amount (in words)</b><br>${amountInWords(total)}</div>
+    <div class="box words"><b>Total Amount (in words)</b><br>${amountInWords(totalOf(d))}</div>
     <div class="box terms"><b>Terms and Conditions</b>
 ${esc(settings.terms)}</div>`;
 }
 
-function reset() {
-  file = null;
-  $('share').disabled = true;
-  $('preview').style.display = 'none';
-}
-document.querySelectorAll('[data-b]').forEach(el => el.addEventListener('input', reset));
-
-$('make').onclick = async () => {
-  reset();
-  if (!settings || !settings.shopName) return say('Open with your PIN and save your settings first.');
-  try {
-    buildBill();
-    say('Creating image…');
+function openBill(code) {
+  if (!settings.shopName) return say('Save your settings first.');
+  run('Creating bill…', async () => {
+    current = code;
+    file = null;
+    $('viewer').style.display = 'none';
+    const b = bills[code], d = content(b);
+    $('eLines').value = d.lines.map(l => `${l.name}, ${l.qty}, ${l.rate}`).join('\n');
+    $('eNotes').value = d.notes.map(x => `${x.text}, ${round(x.amount)}`).join('\n');
+    $('ePending').value = d.pending;
+    $('eReceived').value = b.received;
+    drawBill(code);
     const canvas = await html2canvas($('bill'), { scale: 1.5, windowWidth: 1200 });
     const blob = await new Promise(done => canvas.toBlob(done, 'image/png'));
-    file = new File([blob], `Bill-${val('code')}.png`, { type: 'image/png' });
+    file = new File([blob], `Bill-${code}-${b.number}.png`, { type: 'image/png' });
     $('preview').src = canvas.toDataURL('image/png');
-    $('preview').style.display = 'block';
-    $('share').disabled = false;
+    $('viewer').style.display = 'block';
+    $('viewer').scrollIntoView();
     say('Check the bill, then share it.');
-  } catch (e) { say(e.message); }
-};
+  });
+}
+
+async function saveCurrent() {
+  await saveRows([current]);
+  showBills();
+}
+
+$('saveEdit').onclick = () => run('Saving…', async () => {
+  const lines = id => $(id).value.split('\n').filter(x => x.trim()).map(x => x.split(',').map(p => p.trim()));
+  const edit = {
+    lines: lines('eLines').map(p => {
+      const rate = Number(p.pop()), qty = Number(p.pop());
+      if (!p.length || !(qty >= 0) || !(rate >= 0)) throw new Error('Write each item as: name, litres, rate');
+      return { name: p.join(', '), qty, rate };
+    }),
+    notes: lines('eNotes').map(p => {
+      const amount = Number(p.pop());
+      if (!p.length || isNaN(amount)) throw new Error('Write each note as: text, amount');
+      return { text: p.join(', '), amount };
+    }),
+    pending: Number($('ePending').value) || 0
+  };
+  Object.assign(bills[current], { edit, received: Number($('eReceived').value) || 0 });
+  await saveCurrent();
+  openBill(current);
+});
+
+$('resetEdit').onclick = () => run('Resetting…', async () => {
+  bills[current].edit = null;
+  await saveCurrent();
+  openBill(current);
+});
 
 $('share').onclick = async () => {
-  if (!navigator.canShare || !navigator.canShare({ files: [file] })) {
-    return say('This browser cannot share images. Use Chrome or Safari on your phone.');
-  }
-  try { await navigator.share({ files: [file] }); say('Shared.'); }
-  catch (e) { say(e.name === 'AbortError' ? 'Sharing cancelled.' : 'Sharing failed: ' + e.message); }
+  if (!file || !navigator.canShare || !navigator.canShare({ files: [file] })) return say('Sharing needs Chrome or Safari on your phone.');
+  try { await navigator.share({ files: [file] }); }
+  catch (e) { return say(e.name === 'AbortError' ? 'Sharing cancelled.' : e.message); }
+  run('Marking as sent…', async () => {
+    bills[current].sent = true;
+    await saveCurrent();
+    say('Marked as sent.');
+  });
 };
 </script>
 </body>
